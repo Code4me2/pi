@@ -104,6 +104,26 @@ function parsePathPrefix(prefix: string): { rawPrefix: string; isAtPrefix: boole
 	return { rawPrefix: prefix, isAtPrefix: false, isQuotedPrefix: false };
 }
 
+function getLeadingSlashCommandChain(text: string): string[] | null {
+	const trimmed = text.trim();
+	if (trimmed === "") return [];
+	const tokens = trimmed.split(/\s+/);
+	const commandNames: string[] = [];
+	for (const token of tokens) {
+		if (!token.startsWith("/") || token.length <= 1) return null;
+		commandNames.push(token.slice(1));
+	}
+	return commandNames;
+}
+
+function getCommandName(command: SlashCommand | AutocompleteItem): string {
+	return "name" in command ? command.name : command.value;
+}
+
+function isChainableCommand(command: SlashCommand | AutocompleteItem): boolean {
+	return "chainable" in command && command.chainable === true;
+}
+
 function buildCompletionValue(
 	path: string,
 	options: { isDirectory: boolean; isAtPrefix: boolean; isQuotedPrefix: boolean },
@@ -228,6 +248,10 @@ export interface SlashCommand {
 	name: string;
 	description?: string;
 	argumentHint?: string;
+	/** Whether this command can be suggested after another leading slash command. */
+	chainable?: boolean;
+	/** Whether this command can appear more than once in a leading slash command chain. */
+	allowDuplicateInChain?: boolean;
 	// Function to get argument completions for this command
 	// Returns null if no argument completion is available
 	getArgumentCompletions?(argumentPrefix: string): Awaitable<AutocompleteItem[] | null>;
@@ -303,21 +327,36 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 		}
 
 		if (!options.force && textBeforeCursor.startsWith("/")) {
-			const spaceIndex = textBeforeCursor.indexOf(" ");
-
-			if (spaceIndex === -1) {
-				const prefix = textBeforeCursor.slice(1);
-				const commandItems = this.commands.map((cmd) => {
-					const name = "name" in cmd ? cmd.name : cmd.value;
+			const slashTokenMatch = textBeforeCursor.match(/(?:^|\s)(\/\S*)$/);
+			const previousCommands = slashTokenMatch
+				? getLeadingSlashCommandChain(textBeforeCursor.slice(0, slashTokenMatch.index))
+				: null;
+			if (slashTokenMatch && previousCommands) {
+				const slashPrefix = slashTokenMatch[1];
+				const prefix = slashPrefix.slice(1);
+				const isChained = previousCommands.length > 0;
+				const commandByName = new Map(this.commands.map((cmd) => [getCommandName(cmd), cmd]));
+				const previousCommandEntries = previousCommands.map((commandName) => commandByName.get(commandName));
+				if (isChained && previousCommandEntries.some((cmd) => !cmd || !isChainableCommand(cmd))) {
+					return null;
+				}
+				const usedCommands = new Set(previousCommands);
+				const commandItems: Array<{ name: string; label: string; description?: string }> = [];
+				for (const cmd of this.commands) {
+					const name = getCommandName(cmd);
+					const duplicateAllowed = "allowDuplicateInChain" in cmd && cmd.allowDuplicateInChain === true;
+					if (isChained && (!isChainableCommand(cmd) || (!duplicateAllowed && usedCommands.has(name)))) {
+						continue;
+					}
 					const hint = "argumentHint" in cmd && cmd.argumentHint ? cmd.argumentHint : undefined;
 					const desc = cmd.description ?? "";
 					const fullDesc = hint ? (desc ? `${hint} — ${desc}` : hint) : desc;
-					return {
+					commandItems.push({
 						name,
 						label: name,
-						description: fullDesc || undefined,
-					};
-				});
+						...(fullDesc && { description: fullDesc }),
+					});
+				}
 
 				const filtered = fuzzyFilter(commandItems, prefix, (item) => item.name).map((item) => ({
 					value: item.name,
@@ -329,10 +368,12 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 
 				return {
 					items: filtered,
-					prefix: textBeforeCursor,
+					prefix: slashPrefix,
 				};
 			}
 
+			const spaceIndex = textBeforeCursor.indexOf(" ");
+			if (spaceIndex === -1) return null;
 			const commandName = textBeforeCursor.slice(1, spaceIndex);
 			const argumentText = textBeforeCursor.slice(spaceIndex + 1);
 
@@ -387,7 +428,8 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 
 		// Check if we're completing a slash command (prefix starts with "/" but NOT a file path)
 		// Slash commands are at the start of the line and don't contain path separators after the first /
-		const isSlashCommand = prefix.startsWith("/") && beforePrefix.trim() === "" && !prefix.slice(1).includes("/");
+		const isSlashCommand =
+			prefix.startsWith("/") && getLeadingSlashCommandChain(beforePrefix) !== null && !prefix.slice(1).includes("/");
 		if (isSlashCommand) {
 			// This is a command name completion
 			const newLine = `${beforePrefix}/${item.value} ${adjustedAfterCursor}`;

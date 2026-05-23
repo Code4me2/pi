@@ -1,5 +1,5 @@
 import { Box, Markdown, type MarkdownTheme, Text } from "@earendil-works/pi-tui";
-import type { ParsedSkillBlock } from "../../../core/agent-session.ts";
+import type { ParsedSkillInvocation } from "../../../core/skill-commands.ts";
 import { getMarkdownTheme, theme } from "../theme/theme.ts";
 import { keyText } from "./keybinding-hints.ts";
 
@@ -10,10 +10,10 @@ import { keyText } from "./keybinding-hints.ts";
  */
 export class SkillInvocationMessageComponent extends Box {
 	private expanded = false;
-	private skillBlock: ParsedSkillBlock;
+	private skillBlock: ParsedSkillInvocation;
 	private markdownTheme: MarkdownTheme;
 
-	constructor(skillBlock: ParsedSkillBlock, markdownTheme: MarkdownTheme = getMarkdownTheme()) {
+	constructor(skillBlock: ParsedSkillInvocation, markdownTheme: MarkdownTheme = getMarkdownTheme()) {
 		super(1, 1, (t) => theme.bg("customMessageBg", t));
 		this.skillBlock = skillBlock;
 		this.markdownTheme = markdownTheme;

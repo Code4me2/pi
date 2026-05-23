@@ -55,6 +55,72 @@ const getSuggestions = (
 ) => provider.getSuggestions(lines, cursorLine, cursorCol, { signal: new AbortController().signal, force });
 
 describe("CombinedAutocompleteProvider", () => {
+	describe("slash command completion", () => {
+		it("suggests only unused chainable slash commands after a leading slash command chain", async () => {
+			const provider = new CombinedAutocompleteProvider(
+				[
+					{ name: "model", description: "Select model" },
+					{ name: "skill:gws", description: "Google Workspace", chainable: true },
+					{ name: "skill:thread-phase", description: "Thread Phase", chainable: true },
+				],
+				"/tmp",
+			);
+			const line = "/skill:gws /skill:";
+
+			const result = await getSuggestions(provider, [line], 0, line.length);
+
+			assert.notEqual(result, null, "Should suggest chained slash commands");
+			assert.strictEqual(result?.prefix, "/skill:");
+			assert.deepStrictEqual(
+				result?.items.map((item) => item.value),
+				["skill:thread-phase"],
+			);
+		});
+
+		it("does not suggest chained slash commands after a non-chainable command", async () => {
+			const provider = new CombinedAutocompleteProvider(
+				[
+					{ name: "model", description: "Select model" },
+					{ name: "skill:gws", description: "Google Workspace", chainable: true },
+				],
+				"/tmp",
+			);
+			const line = "/model /skill:";
+
+			const result = await getSuggestions(provider, [line], 0, line.length);
+
+			assert.strictEqual(result, null);
+		});
+
+		it("does not throw when a previous chained slash command is unknown", async () => {
+			const provider = new CombinedAutocompleteProvider(
+				[{ name: "skill:gws", description: "Google Workspace", chainable: true }],
+				"/tmp",
+			);
+			const line = "/unknown /skill:";
+
+			const result = await getSuggestions(provider, [line], 0, line.length);
+
+			assert.strictEqual(result, null);
+		});
+
+		it("applies slash command completion after a leading slash command chain", () => {
+			const provider = new CombinedAutocompleteProvider([], "/tmp");
+			const line = "/skill:gws /skill:thread";
+
+			const result = provider.applyCompletion(
+				[line],
+				0,
+				line.length,
+				{ value: "skill:thread-phase", label: "skill:thread-phase" },
+				"/skill:thread",
+			);
+
+			assert.strictEqual(result.lines[0], "/skill:gws /skill:thread-phase ");
+			assert.strictEqual(result.cursorCol, "/skill:gws /skill:thread-phase ".length);
+		});
+	});
+
 	describe("extractPathPrefix", () => {
 		it("extracts / from 'hey /' when forced", async () => {
 			const provider = new CombinedAutocompleteProvider([], "/tmp");
